@@ -542,7 +542,8 @@ public class OrderController {
         }
         // 请求参数矫正
         int currentPage = Optional.ofNullable(page).orElse(1);
-        int size = Optional.ofNullable(pageSize).map(s -> Math.min(s, 200)).orElse(200);
+        //int size = Optional.ofNullable(pageSize).map(s -> Math.min(s, 20)).orElse(10);
+        int size = 200;//后续有更改时候，改成上行代码，更新前端在审核上线，备注：不然修改前端上线麻烦
         int offset = (currentPage - 1) * size;
 
         // 订单商品总件数 + 待核销总件数(不受分页影响)
