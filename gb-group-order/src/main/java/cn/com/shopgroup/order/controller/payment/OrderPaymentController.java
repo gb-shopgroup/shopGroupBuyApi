@@ -126,7 +126,7 @@ public class OrderPaymentController {
         }
         // 订单价格和商品名称(团购名称)
         Double orderAmount = orderInfo.getOrderPrice();
-        String goodsName = orderInfo.getGroupName();
+        String goodsName = orderInfoService.getOrderGoodsNames(orderNo, orderInfo.getGroupName());
         // 查询团长的收款账户
         Long leaderId = orderInfo.getLeaderId();
         GbOrgLeaderInfo leaderInfo = leaderService.getLeaderInfo(leaderId);

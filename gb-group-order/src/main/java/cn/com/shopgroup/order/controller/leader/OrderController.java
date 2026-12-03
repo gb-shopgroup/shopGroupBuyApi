@@ -18,12 +18,14 @@ import cn.com.shopgroup.order.http.response.LeaderHomeShowDataResponse;
 import cn.com.shopgroup.order.http.response.OrderResponse;
 import cn.com.shopgroup.order.http.response.OrderStatusResponse;
 import cn.com.shopgroup.order.http.response.OrderVerifyRecordResponse;
+import cn.com.shopgroup.order.http.response.RefundApplyStatResponse;
 import cn.com.shopgroup.order.http.response.SummaryOrderGoodsResponse;
 import cn.com.shopgroup.order.model.GbOrderBusinessInfo;
 import cn.com.shopgroup.order.model.GbOrderGoodsInfo;
 import cn.com.shopgroup.order.model.GbOrderInfo;
 import cn.com.shopgroup.order.model.GbOrderVerifyRecord;
 import cn.com.shopgroup.order.service.GbOrderBusinessInfoService;
+import cn.com.shopgroup.order.service.GbOrderGoodsRefundApplyService;
 import cn.com.shopgroup.order.service.GbOrderInfoService;
 import cn.com.shopgroup.order.service.GbOrderVerifyRecordService;
 import cn.com.shopgroup.user.model.GbOrgLeaderInfo;
@@ -48,6 +50,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +74,8 @@ public class OrderController {
     private GbOrgLeaderInfoService leaderInfoService;
     @Resource
     private GbOrderVerifyRecordService verifyRecordService;
+    @Resource
+    private GbOrderGoodsRefundApplyService refundApplyService;
 
     // 团长订单列表（按团活动/订单状态/关键字筛选, 关键字支持商品名称或手机号, 分页查询）
     //团购详情调用必须传groupId，团购订单按钮，全部传传0
@@ -126,6 +131,8 @@ public class OrderController {
         // 查询订单列表
         List<GbOrderInfo> result = orderInfoService.getLeaderApplyRefundOrderList(leaderId, groupId, request.getPointId(), keyword, applyStatus, startTime, endTime, page, pageSize);
         List<OrderResponse> data = OrderResponse.getOrderResponseList(result);
+        // 填充退款申请统计: 退款类型说明(仅退款/退货退款)与对应商品数量(来自商品维度退款申请表)
+        this.fillRefundApplyStat(data);
         log.info("【团长售后订单列表返回】leaderId:{},groupId:{},size:{}", leaderId, groupId, data == null ? 0 : data.size());
         return JsonResult.success(data);
     }
@@ -182,6 +189,8 @@ public class OrderController {
             // 核销记录(支持一单多次部分核销, 按核销时间正序; 未核销过的订单返回空列表)
             List<GbOrderVerifyRecord> verifyRecordList = verifyRecordService.getVerifyRecordListByOrderNo(request.getOrderNo());
             data.setVerifyRecords(OrderVerifyRecordResponse.getOrderVerifyRecordResponseList(verifyRecordList));
+            // 填充退款申请统计(售后详情展示退款类型与商品数量)
+            this.fillRefundApplyStat(Collections.singletonList(data));
             log.info("【团长扫用户订单码返回】leaderId:{},orderNo:{},data:{}", leaderId, request.getOrderNo(), JSON.toJSONString(data));
             return JsonResult.success(data);
         }
@@ -203,6 +212,8 @@ public class OrderController {
             // 核销记录(支持一单多次部分核销, 按核销时间正序; 未核销过的订单返回空列表)
             List<GbOrderVerifyRecord> verifyRecordList = verifyRecordService.getVerifyRecordListByOrderNo(orderNo);
             data.setVerifyRecords(OrderVerifyRecordResponse.getOrderVerifyRecordResponseList(verifyRecordList));
+            // 填充退款申请统计(售后详情展示退款类型与商品数量)
+            this.fillRefundApplyStat(Collections.singletonList(data));
             log.info("【团长端-根据订单号查询订单返回】leaderId:{},orderNo:{},data:{}", leaderId, orderNo, JSON.toJSONString(data));
             return JsonResult.success(data);
         }
@@ -587,6 +598,36 @@ public class OrderController {
         total = orderInfoService.getSumOfGroupActivityOrder(groupId);
         log.info("【根据团购活动id统计订单数返回】groupId:{},total:{}", groupId, total);
         return JsonResult.success(total);
+    }
+
+    // 填充订单的退款申请统计(refundFlagDesc/refundOnlyNum/refundReturnNum, 来自商品维度退款申请表):
+    // 一次批量查询完成, 避免列表循环内 N+1; 无申请记录的订单不填充(前端按 null/缺省处理, 兼容无新表数据的历史订单)
+    private void fillRefundApplyStat(List<OrderResponse> data) {
+        if (CollectionUtils.isEmpty(data)) {
+            return;
+        }
+        List<String> orderNos = new ArrayList<>();
+        for (OrderResponse item : data) {
+            if (item != null && item.getOrderNo() != null && item.getOrderNo().length() > 0) {
+                orderNos.add(item.getOrderNo());
+            }
+        }
+        if (orderNos.isEmpty()) {
+            return;
+        }
+        Map<String, RefundApplyStatResponse> statMap = refundApplyService.getApplyStatMap(orderNos);
+        if (statMap.isEmpty()) {
+            return;
+        }
+        for (OrderResponse item : data) {
+            RefundApplyStatResponse stat = statMap.get(item.getOrderNo());
+            if (stat == null) {
+                continue;
+            }
+            item.setRefundFlagDesc(stat.getRefundFlagDesc());
+            item.setRefundOnlyNum(stat.getRefundOnlyNum());
+            item.setRefundReturnNum(stat.getRefundReturnNum());
+        }
     }
 
 }

@@ -21,11 +21,13 @@ import cn.com.shopgroup.order.http.request.OrderRefundInfoRequest;
 import cn.com.shopgroup.order.http.response.LeaderBatchOrderResponse;
 import cn.com.shopgroup.order.http.response.LeaderRefundApplyListResponse;
 import cn.com.shopgroup.order.http.response.LeaderRefundApplyResponse;
+import cn.com.shopgroup.order.http.response.RefundApproveResultResponse;
 import cn.com.shopgroup.order.model.GbOrderGoodsInfo;
 import cn.com.shopgroup.order.model.GbOrderGoodsRefundRecord;
 import cn.com.shopgroup.order.model.GbOrderInfo;
 import cn.com.shopgroup.order.model.OrderTransactionLog;
 import cn.com.shopgroup.order.service.GbOrderBusinessInfoService;
+import cn.com.shopgroup.order.service.GbOrderGoodsRefundApplyService;
 import cn.com.shopgroup.order.service.GbOrderGoodsRefundRecordService;
 import cn.com.shopgroup.order.service.GbOrderInfoService;
 import cn.com.shopgroup.order.service.OrderTransactionLogService;
@@ -72,6 +74,8 @@ public class OrderRefundController {
     private GbOrgMessageInfoService messageService;
     @Resource
     private GbOrderGoodsRefundRecordService refundRecordService;
+    @Resource
+    private GbOrderGoodsRefundApplyService refundApplyService;
     @Resource
     private OrderTransactionLogService transactionLogService;
 
@@ -241,6 +245,8 @@ public class OrderRefundController {
         if (refundMap.isEmpty()) {
             throw new BusinessException(OrderErrorCodeEnum.REFUND_PARAM_ERROR);
         }
+        // 逐笔处理结果(同意: 已受理/失败原因; 拒绝: 已拒绝), 失败原因不再吞掉, 返回给前端展示真实结果
+        List<RefundApproveResultResponse> approveResults = new ArrayList<>();
         for (Map.Entry<String, OrderRefundInfoRequest> entry : refundMap.entrySet()) {
             String orderNo = entry.getKey();
             OrderRefundInfoRequest refundInfoRequest = entry.getValue();
@@ -248,6 +254,7 @@ public class OrderRefundController {
             GbOrderInfo orderInfo = orderInfoService.getOrderInfoByOrderNo(orderNo);
             if (ObjectUtils.isEmpty(orderInfo)) {
                 log.warn("订单不存在，审核失败");
+                approveResults.add(new RefundApproveResultResponse(orderNo, 0, "订单不存在"));
                 continue;
             }
             //查询原订单中的商品
@@ -298,18 +305,20 @@ public class OrderRefundController {
             Integer type = approveRequest.getType();
             //同意处理
             if (approveStatus == 1) {
-                int m = handleAgree(leaderId, opId, opName, orderInfo, refundInfoRequest, reason, type);
-                if (m == 0) {
-                    continue;
-                }
+                // 返回 null=退款已受理, 非null=失败原因(防超退/重复审核/易宝拒绝等, 不再吞掉)
+                String failReason = handleAgree(leaderId, opId, opName, orderInfo, refundInfoRequest, reason, type);
+                approveResults.add(new RefundApproveResultResponse(orderNo,
+                        failReason == null ? 1 : 0,
+                        failReason == null ? "退款已受理,等待到账" : failReason));
             } else {
                 //拒绝
                 handleRefuse(leaderId, opId, opName, refundInfoRequest, reason);
+                approveResults.add(new RefundApproveResultResponse(orderNo, 1, "已拒绝退款申请"));
             }
         }
-        // 返回
-        log.info("团长管理-退款审核处理完成 /order/refund/approve, leaderId:{}, 共处理{}笔订单", leaderId, refundMap.size());
-        return JsonResult.success("审核成功");
+        // 返回逐笔处理结果, 前端按 status(1成功/0失败)与 reason 展示
+        log.info("团长管理-退款审核处理完成 /order/refund/approve, leaderId:{}, 共处理{}笔订单, 结果:{}", leaderId, refundMap.size(), JSON.toJSONString(approveResults));
+        return JsonResult.success(approveResults);
     }
 
     //拒绝（不同意）处理: 主表退款金额申请阶段未累加, 拒绝后金额天然回到申请前, 只需回退商品行退款/退货退款数量
@@ -355,6 +364,8 @@ public class OrderRefundController {
         refundRecord.setActionReason(reason);
         refundRecord.setAddTime(TimeUtils.getTimeStamp());
         refundRecordService.addRefundRecord(refundRecord);
+        // 同步商品维度退款申请表: 该订单待审核(is_agree=0)的申请记录置为拒绝(2)
+        refundApplyService.updateApplyAgreeByOrderNo(orderNo, 2, null);
         // 同步分账订单表, 核销之后的订单才能分账, 这样只要不核销订单, 就可以随时退款
         orderBusinessService.updateBusinessOrderCheckStatus(orderNo);
         // 同步分账订单表, 核销之后的订单才能分账, 这样只要不核销订单, 就可以随时退款
@@ -371,7 +382,8 @@ public class OrderRefundController {
 
     //同意退款处理: 按本次申请金额发起退款, 主表refund_fee留待退款回调成功后累加
     //防多退三道防线: 1)订单维度分布式锁拦截重复/并发提交 2)商品行须仍处于待审核(已审核过的重复请求拒绝) 3)累计退款金额不超过订单实付
-    public int handleAgree(Long leaderId, Long opId, String opName, GbOrderInfo orderInfo, OrderRefundInfoRequest request, String reason, Integer sourceType) {
+    //返回值: null=退款已受理; 非null=失败原因(原 int 返回值无法携带原因, 接口统一返回"审核成功"而实际未退款, 前端无感知)
+    public String handleAgree(Long leaderId, Long opId, String opName, GbOrderInfo orderInfo, OrderRefundInfoRequest request, String reason, Integer sourceType) {
         // 申请退款账户
         String merchantNo = orderInfo.getMerchantNo();
         String orderNo = orderInfo.getOrderNo();
@@ -379,7 +391,7 @@ public class OrderRefundController {
         String lockKey = RedisConstant.RedisRefundApproveKey + orderNo;
         if (!redisHelper.getLock(lockKey, RedisConstant.RedisRefundApproveExpired)) {
             log.warn("退款审核防重: 订单{}存在处理中的退款审核, 本次请求忽略, 操作人:{}", orderNo, opName);
-            return 0;
+            return "该订单存在处理中的退款审核, 请勿重复操作";
         }
         try {
             // 是否批量退款来源(type=1, 团长主动发起, 订单商品可能从未申请过售后, 金额由团长在请求中明确指定)
@@ -390,14 +402,14 @@ public class OrderRefundController {
             int agreeRefundCent = batchRefund ? getRequestRefundCent(request) : getApplyRefundCent(orderNo, request);
             if (batchRefund && agreeRefundCent <= 0) {
                 log.warn("批量退款发起终止: 订单{}本次请求未回传有效退款金额", orderNo);
-                return 0;
+                return "本次请求未回传有效退款金额, 无法发起退款";
             }
             // 按本次申请金额发起退款(支持部分退款); 申请金额缺失时退化为整单实付金额, 避免向易宝发起0元退款
             int requestRefundCent = agreeRefundCent > 0 ? agreeRefundCent
                     : (orderInfo.getPayFee() == null ? 0 : orderInfo.getPayFee());
             if (requestRefundCent <= 0) {
                 log.warn("退款发起终止: 订单{}本次可退金额为0", orderNo);
-                return 0;
+                return "本次可退金额为0, 无法发起退款";
             }
             // 查询订单商品(供待审核校验与库存回补共用)
             List<GbOrderGoodsInfo> goodsList = orderInfoService.getOrderGoodsList(orderNo);
@@ -405,14 +417,18 @@ public class OrderRefundController {
             // 批量退款跳过该防线: 团长主动退款时商品行从未走过售后申请, apply_refund 恒为0, 不适用此校验
             if (!batchRefund && !hasPendingRefundGoods(goodsList, request.getRefundGoodsMap())) {
                 log.warn("退款审核防重: 订单{}本次审核的商品行均已处理过(apply_refund!=1), 视为重复审核请求, 拒绝再次发起退款, 操作人:{}", orderNo, opName);
-                return 0;
+                return "本次审核的商品行均已处理过, 请勿重复审核";
             }
-            // 防线3: 累计金额防超退: 已同意(已向易宝发起)累计金额 + 本次金额 <= 订单实付金额
+            // 防线3: 累计金额防超退: 已成功退款累计 + 本次金额 <= 订单实付金额
+            // 基数取订单表 refund_fee(退款回调成功后按易宝实际退款金额累加), 而非旧口径"审核同意即累计":
+            // 旧口径下易宝最终退款失败/处理中的金额也永久占坑, 多笔部分退款时会把后续真实退款误拦(且前端只见"审核成功"无感知);
+            // 已发起但回调未确认的金额由易宝侧自身超额校验兜底, 且订单维度分布式锁保证同一订单不会并发发起
             int payFee = orderInfo.getPayFee() == null ? 0 : orderInfo.getPayFee();
-            int agreedCent = refundRecordService.getAgreedRefundCentByOrderNo(orderNo);
+            int agreedCent = orderInfo.getRefundFee() == null ? 0 : orderInfo.getRefundFee();
             if (agreedCent + requestRefundCent > payFee) {
-                log.error("退款防超退: 订单{}累计退款金额({}分+本次{}分)超过实付金额{}分, 终止发起退款, 操作人:{}", orderNo, agreedCent, requestRefundCent, payFee, opName);
-                return 0;
+                log.error("退款防超退: 订单{}已成功退款金额({}分)+本次{}分超过实付金额{}分, 终止发起退款, 操作人:{}", orderNo, agreedCent, requestRefundCent, payFee, opName);
+                return "已成功退款" + MoneyUtil.centToYuan(agreedCent) + "元+本次" + MoneyUtil.centToYuan(requestRefundCent)
+                        + "元, 超过订单实付" + MoneyUtil.centToYuan(payFee) + "元, 无法发起退款";
             }
             // 退款金额, 分转元
             double amount = MoneyUtil.centToYuan(requestRefundCent);
@@ -431,12 +447,13 @@ public class OrderRefundController {
             transactionLog.setOperatorName(opName);
             transactionLog.setAddTime(TimeUtils.getTimeStamp());
             transactionLog.setPayStatus(PaymentStatusEnum.REFUNDED.getCode());
-            // 查看是否成功
-            if (Integer.parseInt(res.get("success")) == 0) {
-                log.error("退款发起失败: 订单{}, 易宝返回:{}", orderNo, res.get("data"));
+            // 查看是否成功(顺带加固: 易宝响应异常时 res 可能为 null, 原写法直接 Integer.parseInt 会 NPE 导致接口500)
+            if (res == null || res.get("success") == null || Integer.parseInt(res.get("success")) == 0) {
+                String yeepayMsg = res == null ? "易宝响应为空" : res.get("data");
+                log.error("退款发起失败: 订单{}, 易宝返回:{}", orderNo, yeepayMsg);
                 transactionLog.setRemark("退款发起失败");
                 handleInsertTransaction(transactionLog);
-                return 0;
+                return "易宝退款受理失败: " + (yeepayMsg == null ? "" : yeepayMsg);
             } else {
                 // 注: 主表退款金额refund_fee不在此维护, 申请/审核阶段都不累加;
                 //     统一由退款回调成功后按易宝回传的实际退款金额累加(见 RefundConfirmServiceImpl#confirmRefundSuccess)
@@ -527,6 +544,9 @@ public class OrderRefundController {
                 refundRecord.setActionReason(reason);
                 refundRecord.setAddTime(TimeUtils.getTimeStamp());
                 refundRecordService.addRefundRecord(refundRecord);
+                // 同步商品维度退款申请表: 该订单待审核(is_agree=0)的申请记录置为同意(1), 并回填易宝退款单号(对账/回调幂等)
+                // 注: 批量退款(type=1, 团长主动发起)无用户申请记录, 该更新不命中任何行, 无副作用
+                refundApplyService.updateApplyAgreeByOrderNo(orderNo, 1, uniqueRefundNo);
                 // 审核同意且退款受理成功后维护订单主状态:
                 // 批量退款(团长主动退款, 订单可能不处于售后状态) -> 直接置已退款(4);
                 // 售后审核 -> 订单商品全部退完置已退款(4), 否则只要有未退完的保持售后(5)
@@ -544,7 +564,7 @@ public class OrderRefundController {
                 transactionLog.setRemark("退款已受理,易宝退款单号:" + uniqueRefundNo);
                 handleInsertTransaction(transactionLog);
                 log.info("退款审核同意处理完成: 订单{}, 本次退款{}分, 易宝退款单号:{}, 操作人:{}", orderNo, requestRefundCent, uniqueRefundNo, opName);
-                return 1;
+                return null;
             }
         } finally {
             // 处理完成释放锁(60秒兜底过期), 不影响该订单后续正常的部分退款审核
@@ -571,6 +591,11 @@ public class OrderRefundController {
     private int resolveRefundFlag(String orderNo, OrderRefundInfoRequest request) {
         int flag = request.getRefundFlag() == null ? 0 : request.getRefundFlag();
         if (flag != 1 && flag != 2) {
+            // 优先取商品维度申请表中该订单待审核申请的退款类型(本次申请精确口径)
+            flag = refundApplyService.getPendingApplyRefundFlag(orderNo);
+        }
+        if (flag != 1 && flag != 2) {
+            // 兜底(仅无申请表记录的历史订单生效): 按该订单最近一笔带类型的售后记录
             List<GbOrderGoodsRefundRecord> recordList = refundRecordService.getRefundRecordListByOrderNo(orderNo);
             for (int i = recordList.size() - 1; i >= 0; i--) {
                 GbOrderGoodsRefundRecord record = recordList.get(i);
@@ -608,6 +633,12 @@ public class OrderRefundController {
             }
         }
         if (refundCent <= 0) {
+            // 优先取商品维度申请表中该订单待审核申请的金额合计(本次申请各商品行金额之和, 口径精确);
+            // 旧兜底"按最近一笔带金额的售后记录"在多笔部分退款时会取到回调成功/历史同意记录的金额, 导致用错金额发起退款
+            refundCent = refundApplyService.getPendingApplyRefundCent(orderNo);
+        }
+        if (refundCent <= 0) {
+            // 再兜底(仅无申请表记录的历史订单生效): 按最近一笔带金额的售后记录
             List<GbOrderGoodsRefundRecord> recordList = refundRecordService.getRefundRecordListByOrderNo(orderNo);
             for (int i = recordList.size() - 1; i >= 0; i--) {
                 GbOrderGoodsRefundRecord record = recordList.get(i);

@@ -88,7 +88,7 @@ public class GbOrderVerifyRecordServiceImpl implements GbOrderVerifyRecordServic
     }
 
     // 核销商品明细(JSON数组, 仅保留本次核销数量>0的商品行):
-    // 每行 goodsId/goodsName/skuNames/goodsPrice(元)/goodsUnit/goodsNum(购买数)/verifyNum(本次核销数)/receiptNum(累计已核销数)
+    // 每行 goodsId/skuId/goodsName/skuNames/goodsPrice(元)/goodsUnit/goodsNum(购买数)/verifyNum(本次核销数)/receiptNum(累计已核销数)
     private String buildVerifyGoodsMsg(List<GbOrderGoodsInfo> goodsList, Map<Long, Integer> verifyNumMap) {
 
         if (CollectionUtils.isEmpty(goodsList)) {
@@ -112,6 +112,7 @@ public class GbOrderVerifyRecordServiceImpl implements GbOrderVerifyRecordServic
             int totalReceiptNum = hasVerifyNum ? receiptNum : receiptNum + verifyNum;
             Map<String, Object> detail = new HashMap<>();
             detail.put("goodsId", goods.getGoodsId());
+            detail.put("skuId", goods.getSkuId() == null ? 0L : goods.getSkuId());
             detail.put("goodsName", goods.getGoodsName());
             detail.put("skuNames", goods.getSkuNames());
             detail.put("goodsPrice", goods.getGoodsPrice());

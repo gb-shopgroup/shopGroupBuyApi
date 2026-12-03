@@ -61,7 +61,7 @@ import java.util.stream.Collectors;
 public class GbOrderInfoServiceImpl implements GbOrderInfoService {
 
     // 微信发货商品描述(item_desc)中多个商品名称的分隔符
-    private static final String GOODS_NAME_SEPARATOR = ",";
+    private static final String GOODS_NAME_SEPARATOR = "与";
 
     @Resource
     private GbOrderInfoMapper mapper;
@@ -757,11 +757,34 @@ public class GbOrderInfoServiceImpl implements GbOrderInfoService {
             currentStatus = existOrder.getStatus();
         }
 
+        // 核销完整度判定(与用户端扫码核销 miniVerifyOrder 同口径):
+        // 商品行收货数量为调用方内存累加后的值(已含本次核销), 所有商品行 剩余可核销数(购买数-已核销-已退待收货数)<=0 即完全核销
+        boolean allVerified = false;
+        if (!CollectionUtils.isEmpty(goodsList)) {
+            allVerified = true;
+            for (GbOrderGoodsInfo item : goodsList) {
+                int goodsNum = item.getGoodsNum() == null ? 0 : item.getGoodsNum();
+                int receiptNum = item.getReceiptNum() == null ? 0 : item.getReceiptNum();
+                int refundNum = item.getRefundNum() == null ? 0 : item.getRefundNum();
+                if (goodsNum - receiptNum - refundNum > 0) {
+                    allVerified = false;
+                    break;
+                }
+            }
+        }
+
         LambdaUpdateWrapper<GbOrderInfo> updateWrapper = Wrappers.lambdaUpdate();
 
 
         if (currentStatus == null || currentStatus != OrderStatusEnum.APPLY_REFUND.getCode()) {
-            updateWrapper.set(GbOrderInfo::getStatus, OrderStatusEnum.PART_RECEIVED.getCode());
+            if (allVerified) {
+                // 完全核销(含"部分核销2状态下继续核销直到全部核销完"): 订单置已提货(3)并记录收货时间, 与用户端扫码核销口径一致
+                updateWrapper.set(GbOrderInfo::getStatus, OrderStatusEnum.RECEIVED.getCode());
+                updateWrapper.set(GbOrderInfo::getReceiptTime, TimeUtils.getTimeStamp());
+            } else {
+                // 未完全核销: 只要核销过且订单中还有未核销商品, 订单保持/置为部分收货(2), 继续核销直到完全核销后转已提货(3)
+                updateWrapper.set(GbOrderInfo::getStatus, OrderStatusEnum.PART_RECEIVED.getCode());
+            }
         }
 
 

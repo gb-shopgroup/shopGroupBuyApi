@@ -12,6 +12,8 @@ public class LeaderRefundApplyGoodsResponse {
     private Long orderGoodsId;
     // 商品id
     private Long goodsId;
+    // 规格id(订单商品行冗余, 无规格商品为null)
+    private Long skuId;
     // 商品名称
     private String goodsName;
     // 商品图片
@@ -41,6 +43,7 @@ public class LeaderRefundApplyGoodsResponse {
     public LeaderRefundApplyGoodsResponse(GbOrderGoodsInfo goods, Integer refundFlag) {
         this.orderGoodsId = goods.getId();
         this.goodsId = goods.getGoodsId();
+        this.skuId = goods.getSkuId();
         this.goodsName = goods.getGoodsName();
         this.goodsImg = goods.getGoodsImg();
         this.goodsInfo = goods.getSkuNames();

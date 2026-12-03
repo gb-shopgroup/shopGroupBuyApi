@@ -700,3 +700,22 @@ CREATE TABLE `gb_order_verify_record` (
   KEY `idx_order_no` (`order_no`),
   KEY `idx_leader_id` (`leader_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='订单核销记录表';
+
+-- 订单商品退款申请信息表(商品维度, 记录用户每次售后申请的商品行):
+-- 一次申请中每个商品行一条记录; 提交申请时写入(is_agree=0待审核), 团长审核同意(1, 回填refund_no)/拒绝(2)时更新状态
+CREATE TABLE `gb_order_goods_refund_apply` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT COMMENT '主键自增',
+  `order_no` varchar(18) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '订单号',
+  `goods_id` bigint NOT NULL DEFAULT '0' COMMENT '商品id',
+  `sku_id` bigint NOT NULL DEFAULT '0' COMMENT '规格id(无规格商品为0)',
+  `goods_num` int unsigned NOT NULL DEFAULT '0' COMMENT '退商品数量',
+  `refund_flag` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '退款类型:1=退款(退待收货部分) 2=退货退款(退已收货部分)',
+  `refund_amount` int unsigned NOT NULL DEFAULT '0' COMMENT '本次申请退款金额(单位:分)',
+  `refund_no` varchar(64) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT '易宝退款单号(uniqueRefundNo),审核同意发起退款时记录,用于对账与回调幂等',
+  `is_agree` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '状态 0 待审核 1 同意 2 拒绝',
+  `add_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '申请时间',
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '修改时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_order_no` (`order_no`),
+  KEY `idx_refund_no` (`refund_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='订单商品退款申请信息表';

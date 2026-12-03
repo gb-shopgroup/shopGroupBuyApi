@@ -64,6 +64,14 @@ public class OrderResponse {
     // 核销记录(仅订单详情接口返回, 支持一单多次部分核销产生多条记录, 按核销时间正序; 列表接口不填充)
     private List<OrderVerifyRecordResponse> verifyRecords;
 
+    // ---------- 退款申请统计(团长端售后列表/详情返回, 来自商品维度退款申请表 gb_order_goods_refund_apply; 无申请记录时不填充) ----------
+    // 退款类型说明(按该订单最近一笔申请记录的退款类型): 仅退款 / 退货退款
+    private String refundFlagDesc;
+    // 仅退款(退待收货部分)商品数量合计
+    private Integer refundOnlyNum;
+    // 退货退款(退已收货部分)商品数量合计
+    private Integer refundReturnNum;
+
     public OrderResponse() {
 
     }

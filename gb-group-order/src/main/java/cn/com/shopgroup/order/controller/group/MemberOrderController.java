@@ -25,11 +25,13 @@ import cn.com.shopgroup.order.http.response.OrderVerifyRecordResponse;
 import cn.com.shopgroup.order.http.response.RefundOrderInfoResponse;
 import cn.com.shopgroup.order.model.GbOrderBusinessInfo;
 import cn.com.shopgroup.order.model.GbOrderGoodsInfo;
+import cn.com.shopgroup.order.model.GbOrderGoodsRefundApply;
 import cn.com.shopgroup.order.model.GbOrderGoodsRefundRecord;
 import cn.com.shopgroup.order.model.GbOrderInfo;
 import cn.com.shopgroup.order.model.GbOrderVerifyRecord;
 import cn.com.shopgroup.order.model.GbRefundReason;
 import cn.com.shopgroup.order.service.GbOrderBusinessInfoService;
+import cn.com.shopgroup.order.service.GbOrderGoodsRefundApplyService;
 import cn.com.shopgroup.order.service.GbOrderGoodsRefundRecordService;
 import cn.com.shopgroup.order.service.GbOrderInfoService;
 import cn.com.shopgroup.order.service.GbOrderVerifyRecordService;
@@ -89,6 +91,8 @@ public class MemberOrderController {
     private GbMemberInfoService memberInfoService;
     @Resource
     private GbOrderGoodsRefundRecordService refundRecordService;
+    @Resource
+    private GbOrderGoodsRefundApplyService refundApplyService;
     @Resource
     private GbOrderVerifyRecordService verifyRecordService;
 
@@ -624,6 +628,8 @@ public class MemberOrderController {
         int handledCount = 0;
         // 收集本次申请的商品行(仅这些行会累加退款/退货退款数量, 避免误加未申请的行)
         List<GbOrderGoodsInfo> applyGoodsList = new ArrayList<>();
+        // 收集本次申请的商品维度记录(每个商品行一条, 落 gb_order_goods_refund_apply, 供团长端展示退款类型/数量与审核状态维护)
+        List<GbOrderGoodsRefundApply> refundApplyList = new ArrayList<>();
         for (GbOrderGoodsInfo orderGoods : goodsList) {
             int applyStatus = orderGoods.getApplyRefund().intValue();
             if (applyStatus == 1) {
@@ -683,6 +689,17 @@ public class MemberOrderController {
             } else {
                 orderGoods.setRefundGoodsNum(applyNum);
             }
+            // 商品维度申请记录: 商品id/规格id/退商品数量/退款类型/该行退款金额(分), 审核状态待审核(0)
+            GbOrderGoodsRefundApply refundApply = new GbOrderGoodsRefundApply();
+            refundApply.setOrderNo(orderNo);
+            refundApply.setGoodsId(orderGoods.getGoodsId());
+            refundApply.setSkuId(orderGoods.getSkuId() == null ? 0L : orderGoods.getSkuId());
+            refundApply.setGoodsNum(applyNum);
+            refundApply.setRefundFlag(isReturnGoods);
+            refundApply.setRefundAmount(MoneyUtil.yuanToCent(temp.getRefundAmount()));
+            refundApply.setRefundNo("");
+            refundApply.setIsAgree(0);
+            refundApplyList.add(refundApply);
         }
         // 申请退款的商品必须全部属于该订单
         if (handledCount != goodsMap.size()) {
@@ -717,6 +734,8 @@ public class MemberOrderController {
             refundRecord.setExtraReason(refundApplyRequest.getExtraReason());
             refundRecord.setAddTime(TimeUtils.getTimeStamp());
             refundRecordService.addRefundRecord(refundRecord);
+            // 商品维度申请记录落库(与售后日志同事务, 每个商品行一条, 供团长端展示退款类型/数量与审核状态维护)
+            refundApplyService.saveBatchApplyList(refundApplyList);
             // 返回本次申请退款的总金额, 供前端展示
             return JsonResult.success("已申请退款", allRefundAmount);
         } else {

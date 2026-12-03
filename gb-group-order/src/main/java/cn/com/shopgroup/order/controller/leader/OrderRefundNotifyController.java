@@ -113,9 +113,10 @@ public class OrderRefundNotifyController {
         // 退款结果判定: status=SUCCESS 且无失败码/失败原因才算退款成功, 其余(FAILED/未知状态/带失败信息)按失败处理
         boolean refundSuccess = "SUCCESS".equalsIgnoreCase(status)
                 && StringUtils.isEmpty(failCode) && StringUtils.isEmpty(failReason);
-        // 兜底: 易宝未回传退款单号时用订单号作为幂等键
+        // 兜底: 易宝未回传退款单号时用 订单号+退款金额 作为幂等键
+        // (不能用纯订单号: 一单多笔部分退款时, 后续部分退款的回调会被幂等锁误判为"重复通知"而吞掉, 导致退款金额/订单状态不更新)
         if (StringUtils.isEmpty(refundNo)) {
-            refundNo = orderNo;
+            refundNo = orderNo + "_" + (StringUtils.isEmpty(refundAmount) ? "0" : refundAmount);
         }
 
         // 4. 幂等/防并发: 同一笔退款只落地一次(易宝为至少一次投递, 会重复通知);
