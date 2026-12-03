@@ -533,7 +533,7 @@ public class OrderController {
                                        @RequestParam(value = "pointId", defaultValue = "0") Long pointId,
                                        @RequestParam(value = "keyword", required = false) String keyword,
                                        @RequestParam(value = "page", defaultValue = "1") Integer page,
-                                       @RequestParam(value = "pageSize", defaultValue = "10") Integer pageSize) {
+                                       @RequestParam(value = "pageSize", defaultValue = "100") Integer pageSize) {
         // 从请求头中获取团长id
         log.info("团长端订单-商品统计/leader/home/order/goodsSummary,groupId:{},pointId:{},keyword:{}", groupId, pointId, keyword);
         Long leaderId = RequestParamsUtils.getRequestHeaderLeaderId();
@@ -542,7 +542,7 @@ public class OrderController {
         }
         // 请求参数矫正
         int currentPage = Optional.ofNullable(page).orElse(1);
-        int size = Optional.ofNullable(pageSize).map(s -> Math.min(s, 20)).orElse(10);
+        int size = Optional.ofNullable(pageSize).map(s -> Math.min(s, 200)).orElse(200);
         int offset = (currentPage - 1) * size;
 
         // 订单商品总件数 + 待核销总件数(不受分页影响)
