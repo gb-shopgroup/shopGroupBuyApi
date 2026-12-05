@@ -28,12 +28,12 @@ public class RedisConstant {
     public final static long RedisOrderTotalExpired = 30*24*60*60;
     public final static String RedisOrderTotalKey = "OrderTotal:";
 
-
-    public final static long RedisGroupInfoExpired = 30*24*60*60;
+    //缓存1天
+    public final static long RedisGroupInfoExpired = 1*24*60*60;
     public final static String RedisGroupInfoKey = "GroupInfo:";
 
 
-    public final static long RedisGroupGoodsListExpired = 30*24*60*60;
+    public final static long RedisGroupGoodsListExpired = 1*24*60*60;
     public final static String RedisGroupGoodsListKey = "GroupGoodsList:";
 
 
