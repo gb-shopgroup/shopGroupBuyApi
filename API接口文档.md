@@ -63,6 +63,7 @@
 | 2026-11-23 | 订单/售后/退款商品行返回补齐 skuId | — | 所有返回 goodsId 的订单商品行级响应统一补齐 skuId：`/leader/refund/applyList`（LeaderRefundApplyGoodsResponse 新增 skuId）、订单详情核销记录 verifyGoodsMsg 明细（每行新增 skuId，无规格为0）；`OrderGoodsReponse`、`RefundOrderGoodsResponse`、`LeaderBatchOrderGoodsResponse` 原本已返回 skuId 无需改动。对账单 LeaderBillItemResponse 的 goodsId 为商品维度聚合行（GROUP BY goods_id，一行含多个 sku），不适用 skuId 未加 |
 | 2026-11-24 | `/order/leader/refund/approve` 退款审核失败原因透出与防误拦修复 | POST | ① 接口不再统一返回「审核成功」：改为逐笔返回结果数组 [{orderNo,status,reason}]，同意时分布式锁冲突/金额为0/商品行均已审核/防超退/易宝受理失败等原因透出到 data[].reason；② 防超退基数由「审核同意即累计(易宝最终失败的金额也占坑)」改为订单表 refund_fee(回调确认成功金额)，避免多笔部分退款被历史失败占坑误拦；③ 本次退款金额/类型兜底优先取商品维度申请表待审核记录(金额=各行 refund_amount 合计)，修复旧兜底在多笔退款时取到回调成功/历史同意记录金额的问题；④ 退款回调幂等键：易宝未回传 uniqueRefundNo 时由纯订单号改为 订单号+退款金额，避免一单多笔部分退款时后续回调被吞；⑤ 易宝响应 res 判空加固(原写法响应异常时 NPE 导致接口500) |
 | 2026-11-25 | `/order/leader/order/partWriteOff` 核销状态规则统一 | POST | 团长端部分核销原逻辑无条件把订单置为部分收货(2)，全部核销完也不会转已提货。现与用户端扫码核销同口径：核销后任一商品行仍有剩余可核销数(购买数-已核销-已退待收货数>0)时订单置部分收货(2)；全部核销完(含"部分核销2"状态下继续核销直到核销完)订单置已提货(3)并记录收货时间；售后中的订单核销仍不覆盖状态(保持5)。整单核销 `/leader/order/writeOff` 与 7 天自动完成定时任务口径不变 |
+| 2026-11-25 | 团购活动商品去重（add/edit/查询全链路） | POST/GET | ① C端团购商品列表 `/goods/group/goods/list`（`getGroupGoodsList`）SQL 增加 `GROUP BY goods_id` 去重，历史重复行不再导致商品重复展示；② `/goods/Leader/groupActivity/add` 与 `/goods/Leader/groupActivity/edit` 入口对商品列表按商品id去重，重复选择同一商品时保留最后一次选择的值（最新的价格/图片等）后再保存，同时过滤gid非法项（全非法抛 300204）；③ 服务层 `addMiniLeaderGroupInfo`/`editMiniLeaderGroupInfo` 落库（批量插入/全删重建）前防御去重，覆盖其他调用入口。已产生的历史重复行保存编辑一次即自愈；历史重复行清理SQL见变更备注：`DELETE t1 FROM gb_group_activity_goods t1 JOIN gb_group_activity_goods t2 ON t1.group_id=t2.group_id AND t1.goods_id=t2.goods_id AND t1.id<t2.id;` |
 
 ## 近期变更
 
@@ -4980,7 +4981,7 @@ data 类型：`Object`（未能静态推断，源码返回表达式：`tagServic
 
 #### 4. POST `/goods/Leader/groupActivity/add`
 
-**功能说明**：添加团购活动
+**功能说明**：添加团购活动。商品列表按商品id去重后插入：同一商品重复选择时只保留最后一次选择的值（最新的价格/图片等），gid 非法的项被过滤（全非法时报错 300204），团购商品表不会落重复行
 
 **入参**
 
@@ -5129,7 +5130,7 @@ data 类型：`GroupActResponse`（字段说明见下）
 
 #### 6. POST `/goods/Leader/groupActivity/edit`
 
-**功能说明**：修改团购活动, 团购进行中, 不允许修改
+**功能说明**：修改团购活动, 团购进行中, 不允许修改。商品列表按商品id去重后保存：商品重复选择时保留最后一次选择的值（最新的商品），编辑为"全删重建"模式，去重后的列表即最终保存结果，不会落重复行
 
 **入参**
 

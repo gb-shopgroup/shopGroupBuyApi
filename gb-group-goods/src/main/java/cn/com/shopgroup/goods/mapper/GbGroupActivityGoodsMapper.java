@@ -20,7 +20,8 @@ public interface GbGroupActivityGoodsMapper extends BaseMapper<GbGroupActivityGo
 
     // C端团购商品列表: 商品表在线(g.is_close=0) 且 该团购活动内已上架(a.is_close=0) 才展示
     // 团长在团购活动内下架商品(a.is_close=1)后, C端不再展示; 重新上架(a.is_close=0)后 C端恢复展示
-    @Select("SELECT g.* FROM `gb_group_activity_goods` AS a JOIN `gb_goods_info` AS g ON g.`goods_id` = a.`goods_id` WHERE a.`group_id` = #{groupId} AND g.`is_close` = 0 AND a.`is_close` = 0 ")
+    // GROUP BY 商品id去重: 历史数据/并发场景下团购商品表可能出现同一商品重复行, 去重避免C端商品重复展示
+    @Select("SELECT g.* FROM `gb_group_activity_goods` AS a JOIN `gb_goods_info` AS g ON g.`goods_id` = a.`goods_id` WHERE a.`group_id` = #{groupId} AND g.`is_close` = 0 AND a.`is_close` = 0 GROUP BY a.`goods_id` ")
     List<GbGoodsInfo> getGroupGoodsList(Long groupId);
 
 

@@ -72,6 +72,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -357,10 +358,33 @@ public class LeaderGroupManageController {
         }
     }
 
+    // 团购商品按商品id去重: 同一商品被重复选择时只保留最后一次选择的值(最新的价格/图片/类型等),
+    // 避免团购商品表(gb_group_activity_goods)落重复行, 导致C端/团长端商品列表重复展示;
+    // 过滤gid为空的非法项, 全部非法时抛错(@NotEmpty只保证列表非空, 不保证元素有效)
+    private List<GroupActGoodsRequest> dedupGroupGoods(List<GroupActGoodsRequest> goods) {
+        if (CollectionUtils.isEmpty(goods)) {
+            return goods;
+        }
+        Map<Long, GroupActGoodsRequest> dedupMap = new LinkedHashMap<>();
+        for (GroupActGoodsRequest item : goods) {
+            if (item == null || item.getGid() == null || item.getGid() <= 0) {
+                continue;
+            }
+            // 重复商品id: 覆盖为最新值(位置保持首次出现顺序)
+            dedupMap.put(item.getGid(), item);
+        }
+        if (dedupMap.isEmpty()) {
+            throw new BusinessException(GoodsErrorCodeEnum.GROUP_GOODS_NOT_EXIST);
+        }
+        return new ArrayList<>(dedupMap.values());
+    }
+
     // 添加团购活动
     @PostMapping("/groupActivity/add")
     public JsonResult addGroup(@Validated @RequestBody GroupActRequest request) {
         log.info("[添加团购活动]参数:{}", JSON.toJSONString(request));
+        // 团购商品去重(重复选择同一商品时保留最新值), 后续主图/价格极值/商品行构建均基于去重后的列表
+        request.setGoods(dedupGroupGoods(request.getGoods()));
         // 1. 校验时间
         if (request.getEndTime() < (request.getStartTime())) {
             throw new BusinessException(GoodsErrorCodeEnum.TIME_RANGE_INVALID);
@@ -571,6 +595,9 @@ public class LeaderGroupManageController {
     @PostMapping("/groupActivity/edit")
     public JsonResult editGroup(@Validated @RequestBody GroupActRequest request) {
         log.info("编辑团购活动请求request:{}", JSON.toJSONString(request));
+        // 团购商品去重: 商品重复选择时只保留最后一次选择的值(最新的商品), 保存时不会落重复行
+        // (编辑为全删重建模式, 去重后的列表即最终保存结果)
+        request.setGoods(dedupGroupGoods(request.getGoods()));
         // 从请求头中获取团长id
         Long leaderId = RequestParamsUtils.getRequestHeaderLeaderId();
         if (leaderId == 0) {

@@ -23,6 +23,7 @@ import javax.annotation.Resource;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -504,10 +505,14 @@ public class GbGroupActivityInfoServiceImpl implements GbGroupActivityInfoServic
         mapper.insert(data);
         Long groupId = data.getGroupId();
         if (info.getLists().size() > 0) {
+            // 防御: 商品行按goods_id去重(重复保留最后一条=最新值), 避免团购商品表落重复行导致C端商品重复展示
+            info.setLists(dedupActivityGoods(info.getLists()));
             for (GbGroupActivityGoods item : info.getLists()) {
                 item.setGroupId(groupId);
             }
-            goodsMapper.insert(info.getLists());
+            if (info.getLists().size() > 0) {
+                goodsMapper.insert(info.getLists());
+            }
         }
         byte type = 2;
         String oper = "添加了";
@@ -546,12 +551,32 @@ public class GbGroupActivityInfoServiceImpl implements GbGroupActivityInfoServic
         int flag = mapper.update(updateWrapper);
         Long groupId = info.getGroupId();
         goodsMapper.deleteGroupGoodsList(groupId);
-        goodsMapper.insert(info.getLists());
+        // 防御: 商品行按goods_id去重(重复保留最后一条=最新值), 全删重建后不落重复行
+        List<GbGroupActivityGoods> dedupLists = dedupActivityGoods(info.getLists());
+        if (dedupLists.size() > 0) {
+            goodsMapper.insert(dedupLists);
+        }
         Byte type = 2;
         String oper = "修改了";
         String content = info.getStaffName() + " " + oper + " " + info.getGroupName() + " 的团购活动。";
         if (flag > 0) messageService.addMiniLeaderMessageInfo(leaderId, info.getStaffId(), type, content);
         return flag > 0 ? true : false;
+    }
+
+
+    // 团购商品行按goods_id去重: 同一商品多行时保留最后一条(最新值), 防止团购商品表落重复行导致C端/团长端商品重复展示
+    private List<GbGroupActivityGoods> dedupActivityGoods(List<GbGroupActivityGoods> lists) {
+        if (lists == null || lists.isEmpty()) {
+            return lists;
+        }
+        Map<Long, GbGroupActivityGoods> dedupMap = new LinkedHashMap<>();
+        for (GbGroupActivityGoods item : lists) {
+            if (item == null || item.getGoodsId() == null) {
+                continue;
+            }
+            dedupMap.put(item.getGoodsId(), item);
+        }
+        return new ArrayList<>(dedupMap.values());
     }
 
 
